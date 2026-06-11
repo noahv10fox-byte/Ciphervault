@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+:root {
+  --accent: #06b6d4;
+  --accent-glow: #22d3ee;
+  --accent-rgb: 6,182,212;
+  --neon-intensity: 0.6;
+  color-scheme: dark;
+}
+html.light { color-scheme: light; }
+html.dark  { color-scheme: dark; }
+
+/* ─── Scrollbar ─── */
+* { scrollbar-width: thin; scrollbar-color: #333 transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
+::selection { background: rgba(var(--accent-rgb),0.15); color: var(--accent); }
+*:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+
+/* ─── Neon border pulse ─── */
+@keyframes neonPulse {
+  0%, 100% { border-color: rgba(var(--accent-rgb), 0.35); }
+  50% { border-color: rgba(var(--accent-rgb), 0.9); }
+}
+
+/* ─── Corner dot pulse ─── */
+@keyframes cornerPulse {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.5); }
+}
+
+/* ─── Scanlines ─── */
+.scanlines-overlay {
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.025) 2px, rgba(0,0,0,0.025) 4px);
+}
+html.light .scanlines-overlay {
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.01) 2px, rgba(0,0,0,0.01) 4px);
+}
+
+/* ─── Focus glow for inputs ─── */
+input:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 6px rgba(var(--accent-rgb),0.3) !important;
+}
+
+/* ─── Range slider ─── */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  height: 6px; border-radius: 3px; outline: none; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 15px; height: 15px; border-radius: 50%;
+  background: var(--accent); cursor: pointer;
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+/* ─── Fade in ─── */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+main > * { animation: fadeIn 0.2s ease-out; }
