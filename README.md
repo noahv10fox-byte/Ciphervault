@@ -14,7 +14,7 @@ MD5 (pure JS), SHA-1, SHA-256, SHA-512 (Web Crypto API)
 Output: lowercase hex, uppercase hex, or base64
 Encrypt / Decrypt
 
-AES-256-GCM with PBKDF2 key derivation (100k iterations)
+AES-256-GCM with PBKDF2-SHA256 key derivation (600,000 iterations, random salt + IV)
 XOR cipher with multi-byte keys
 Advanced Tools
 
@@ -24,7 +24,7 @@ Case converters (UPPER, lower, Title, snake_case, camelCase, kebab-case, PascalC
 Color converter (HEX ↔ RGB ↔ HSL)
 UUID v4 generator, Lorem Ipsum generator
 Shannon entropy analysis with character frequency
-Text diff (line-by-line comparison)
+Text diff (longest-common-subsequence, real insert/delete detection)
 SQL formatter with smart indentation
 Morse code encode/decode, ROT47
 JSON prettify / minify, JWT decode
@@ -47,6 +47,7 @@ cd ciphervault
 npm install
 npm run dev        # dev server at localhost:5173
 npm run build      # output: dist/index.html
+npm test           # 47 unit tests (Bun) — no install needed
 Or grab dist/index.html from releases and open it directly.
 
 Tech
@@ -60,7 +61,9 @@ MD5	Hand-written in TypeScript
 
 Security
 Everything runs locally. Zero network requests.
-AES uses PBKDF2 with 100k iterations and random salt + IV.
+AES-256-GCM derives its key with PBKDF2-HMAC-SHA256 (600,000 rounds, OWASP 2023) from a random 16-byte salt and a random 12-byte IV. Payloads are versioned (AES256:2:...) and the app still decrypts the legacy 100k-round format, so old ciphertexts keep working.
+Encoded input is validated strictly: malformed hex, binary, Base64, Base32, Base85, Base58, Quoted-Printable and XOR payloads raise an error instead of being silently mangled. AES decryption reports wrong passwords and corrupted payloads distinctly.
+UUIDs come from crypto.getRandomValues, not Math.random.
 Verify critical output with a second tool if it matters.
 Contributing
 Found a bug? Want a feature? Open an issue or PR.

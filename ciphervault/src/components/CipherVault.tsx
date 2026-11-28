@@ -4,7 +4,7 @@ import {
   toUrlEncode, fromUrlEncode, toBinary, fromBinary, toROT13,
   toBase32, fromBase32, toBase85, fromBase85,
   hashData, type HashOutputFormat,
-  aesEncrypt, aesDecrypt, xorEncryptDecrypt,
+  aesEncrypt, aesDecrypt, xorEncrypt, xorDecrypt, AES_ITERATIONS,
 } from '../lib/crypto-ops';
 import { useTheme } from '../lib/theme-context';
 import NeonTextarea from './NeonTextarea';
@@ -46,9 +46,9 @@ const OPERATIONS: Operation[] = [
   { id: 'sha256', label: 'SHA-256', category: 'hash', needsOutputFormat: true, fn: (i, _, fmt) => hashData(i, 'SHA-256', fmt as HashOutputFormat || 'hex-lower') },
   { id: 'sha512', label: 'SHA-512', category: 'hash', needsOutputFormat: true, fn: (i, _, fmt) => hashData(i, 'SHA-512', fmt as HashOutputFormat || 'hex-lower') },
   { id: 'aesenc', label: 'AES-256-GCM Encrypt', category: 'encrypt', needsKey: true, fn: (i, key) => aesEncrypt(i, key!) },
-  { id: 'xorenc', label: 'XOR Encrypt', category: 'encrypt', needsKey: true, fn: (i, key) => xorEncryptDecrypt(i, key!, true) },
+  { id: 'xorenc', label: 'XOR Encrypt', category: 'encrypt', needsKey: true, fn: (i, key) => xorEncrypt(i, key!) },
   { id: 'aesdec', label: 'AES-256-GCM Decrypt', category: 'decrypt', needsKey: true, fn: (i, key) => aesDecrypt(i, key!) },
-  { id: 'xordec', label: 'XOR Decrypt', category: 'decrypt', needsKey: true, fn: (i, key) => xorEncryptDecrypt(i, key!, false) },
+  { id: 'xordec', label: 'XOR Decrypt', category: 'decrypt', needsKey: true, fn: (i, key) => xorDecrypt(i, key!) },
 ];
 
 export default function CipherVault() {
@@ -67,10 +67,10 @@ export default function CipherVault() {
   const currentOp = OPERATIONS.find(o => o.id === selectedOp)!;
 
   const handleProcess = useCallback(async () => {
-    if (!input.trim()) { setError('No input data'); return; }
+    if (input.length === 0) { setError('No input data'); return; }
     setError(''); setLoading(true);
     try {
-      if (currentOp.needsKey && !key.trim()) { setShowKeyWarning(true); setLoading(false); return; }
+      if (currentOp.needsKey && !key) { setShowKeyWarning(true); setLoading(false); return; }
       setShowKeyWarning(false);
       const result = await currentOp.fn(input, key, hashFmt);
       setOutput(result);
@@ -139,7 +139,7 @@ export default function CipherVault() {
             <input type="text"
               className={`flex-1 ${isDark ? 'bg-[#050505]' : 'bg-white'} border rounded px-3 py-1.5 text-xs font-mono placeholder-gray-600 outline-none`}
               style={{ borderColor: showKeyWarning ? '#ef4444' : isDark ? '#333' : '#ddd', color: isDark ? '#fbbf24' : '#b45309' }}
-              placeholder={currentOp.id.startsWith('aes') ? 'Password (PBKDF2, 100k iterations)…' : 'XOR key…'}
+              placeholder={currentOp.id.startsWith('aes') ? `Password (PBKDF2-SHA256, ${AES_ITERATIONS.toLocaleString()} rounds)…` : 'XOR key…'}
               value={key} onChange={e => { setKey(e.target.value); setShowKeyWarning(false); }} />
             {showKeyWarning && <span className="text-[10px] text-red-400 font-mono">Required</span>}
           </div>
