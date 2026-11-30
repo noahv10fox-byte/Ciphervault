@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from 'node:crypto';
 import {
   AES_ITERATIONS,
+  AES_VERSION,
   aesDecrypt,
   aesEncrypt,
   fromBase32,
@@ -191,6 +193,136 @@ describe('AES-256-GCM', () => {
 
     expect(await aesDecrypt(encoded, 'pw')).toBe('legacy data');
     expect(AES_ITERATIONS).toBe(600_000);
+  });
+});
+
+describe('AES-256-GCM known-answer vectors and tampering', () => {
+  const PASSWORD = 'correct horse battery staple';
+  const PLAINTEXT = 'CipherVault known-answer vector';
+
+  // Fixed salt (00..0f) and IV (10..1b), so the ciphertext is deterministic.
+  // These payloads were produced with OpenSSL through Node's crypto module,
+  // independently of the Web Crypto code under test.
+  const V2_VECTOR =
+    'AES256:2:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaG097Da11jf4Wvtbt6KedG41/FfuK9RCz2eNGfom81jJzh7S11yGHIhBQ3vMLD79s';
+  const V1_VECTOR =
+    'AES256:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaG3Tag54My0CV4oY7X1YNNkaQB6zhUl6B4FW12jN1v8EAzNZJ49vx+SQDekAKW65D';
+
+  function splitPayload(payload: string): { version: number; bytes: Uint8Array } {
+    if (!payload.startsWith('AES256:')) throw new Error('Not an AES payload');
+    const versioned = payload.startsWith(`AES256:${AES_VERSION}:`);
+    const body = versioned
+      ? payload.slice(`AES256:${AES_VERSION}:`.length)
+      : payload.slice('AES256:'.length);
+    return { version: versioned ? AES_VERSION : 1, bytes: Uint8Array.from(atob(body), c => c.charCodeAt(0)) };
+  }
+
+  function encodePayload(version: number, bytes: Uint8Array): string {
+    const body = btoa(String.fromCharCode(...bytes));
+    return version === AES_VERSION ? `AES256:${AES_VERSION}:${body}` : `AES256:${body}`;
+  }
+
+  test('decrypts vectors produced outside this implementation', async () => {
+    expect(await aesDecrypt(V2_VECTOR, PASSWORD)).toBe(PLAINTEXT);
+    expect(await aesDecrypt(V1_VECTOR, PASSWORD)).toBe(PLAINTEXT);
+    // 16-byte salt + 12-byte IV + ciphertext + 16-byte GCM tag.
+    expect(splitPayload(V2_VECTOR).bytes.length).toBe(16 + 12 + PLAINTEXT.length + 16);
+  });
+
+  test('rejects the vectors with the wrong password', async () => {
+    await expect(aesDecrypt(V2_VECTOR, 'wrong')).rejects.toThrow(/wrong password/i);
+    await expect(aesDecrypt(V1_VECTOR, 'wrong')).rejects.toThrow(/wrong password/i);
+  });
+
+  test('rejects a single flipped bit anywhere in the authenticated payload', async () => {
+    const { bytes } = splitPayload(V2_VECTOR);
+    const targets: Array<[string, number]> = [
+      ['first salt byte', 0],
+      ['last salt byte', 15],
+      ['first IV byte', 16],
+      ['last IV byte', 27],
+      ['first ciphertext byte', 28],
+      ['last ciphertext byte', bytes.length - 17],
+      ['first tag byte', bytes.length - 16],
+      ['last tag byte', bytes.length - 1],
+    ];
+    for (const [label, index] of targets) {
+      const corrupted = bytes.slice();
+      corrupted[index] ^= 0x01;
+      try {
+        await aesDecrypt(encodePayload(AES_VERSION, corrupted), PASSWORD);
+        throw new Error(`tampered ${label} decrypted successfully`);
+      } catch (error) {
+        expect((error as Error).message).toMatch(/corrupted payload/i);
+      }
+    }
+  });
+
+  test('rejects truncated payloads instead of returning partial data', async () => {
+    const { bytes } = splitPayload(V2_VECTOR);
+    for (const length of [0, 27, 28, bytes.length - 17, bytes.length - 1]) {
+      try {
+        await aesDecrypt(encodePayload(AES_VERSION, bytes.slice(0, length)), PASSWORD);
+        throw new Error(`truncated payload (${length} bytes) decrypted successfully`);
+      } catch (error) {
+        expect((error as Error).message).toMatch(/too short|corrupted payload/i);
+      }
+    }
+  });
+
+  test('rejects relabelling a payload with the other iteration count', async () => {
+    // A v2 ciphertext must not decrypt when the header claims the legacy 100k rounds…
+    await expect(
+      aesDecrypt(`AES256:${V2_VECTOR.slice(`AES256:${AES_VERSION}:`.length)}`, PASSWORD),
+    ).rejects.toThrow(/corrupted payload/i);
+    // …and a legacy ciphertext must not decrypt when relabelled as v2.
+    await expect(
+      aesDecrypt(`AES256:${AES_VERSION}:${V1_VECTOR.slice('AES256:'.length)}`, PASSWORD),
+    ).rejects.toThrow(/corrupted payload/i);
+  });
+
+  test('rejects unknown versions and malformed headers', async () => {
+    await expect(aesDecrypt('AES256:3:AAAA', PASSWORD)).rejects.toThrow(/version/i);
+    await expect(aesDecrypt('AES256:1:AAAA', PASSWORD)).rejects.toThrow(/version/i);
+    await expect(aesDecrypt('AES256:2', PASSWORD)).rejects.toThrow(/base64|too short/i);
+    await expect(aesDecrypt('AES256:2:', PASSWORD)).rejects.toThrow(/too short/i);
+    await expect(aesDecrypt('AES256:', PASSWORD)).rejects.toThrow(/too short/i);
+  });
+
+  test('interoperates with an independent AES-GCM implementation', async () => {
+    const payload = await aesEncrypt(PLAINTEXT, PASSWORD);
+    const { version, bytes } = splitPayload(payload);
+    expect(version).toBe(AES_VERSION);
+    expect(bytes.length).toBe(16 + 12 + PLAINTEXT.length + 16);
+
+    const key = pbkdf2Sync(PASSWORD, bytes.subarray(0, 16), AES_ITERATIONS, 32, 'sha256');
+    const decipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(16, 28));
+    decipher.setAuthTag(bytes.subarray(bytes.length - 16));
+    const opened = Buffer.concat([
+      decipher.update(bytes.subarray(28, bytes.length - 16)),
+      decipher.final(),
+    ]);
+    expect(opened.toString('utf8')).toBe(PLAINTEXT);
+
+    // The other direction: a payload assembled with Node decrypts through our code.
+    const salt = randomBytes(16);
+    const iv = randomBytes(12);
+    const cipher = createCipheriv(
+      'aes-256-gcm',
+      pbkdf2Sync(PASSWORD, salt, AES_ITERATIONS, 32, 'sha256'),
+      iv,
+    );
+    const ciphertext = Buffer.concat([cipher.update(PLAINTEXT, 'utf8'), cipher.final()]);
+    const assembled = new Uint8Array(Buffer.concat([salt, iv, ciphertext, cipher.getAuthTag()]));
+    expect(await aesDecrypt(encodePayload(AES_VERSION, assembled), PASSWORD)).toBe(PLAINTEXT);
+  });
+
+  test('migrates a legacy v1 payload to v2 without changing the plaintext', async () => {
+    const recovered = await aesDecrypt(V1_VECTOR, PASSWORD);
+    const migrated = await aesEncrypt(recovered, PASSWORD);
+    expect(migrated.startsWith(`AES256:${AES_VERSION}:`)).toBe(true);
+    expect(migrated).not.toBe(V1_VECTOR);
+    expect(await aesDecrypt(migrated, PASSWORD)).toBe(PLAINTEXT);
   });
 });
 
